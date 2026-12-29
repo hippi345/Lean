@@ -23,6 +23,7 @@ using QuantConnect.Securities;
 using QuantConnect.Util;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 
 namespace QuantConnect.Tests.Engine.DataFeeds
@@ -125,6 +126,81 @@ namespace QuantConnect.Tests.Engine.DataFeeds
 
             Assert.IsFalse(dataYielded);
             Assert.IsFalse(newTradableDateCalled);
+        }
+
+        [Test]
+        public void DoesNotEmitCustomDataWhenEndTimeIsAfterSubscriptionEnd()
+        {
+            var start = new DateTime(2024, 1, 2);
+            var end = new DateTime(2024, 3, 5, 23, 59, 59);
+
+            var data = @"20240111 08:30|20240213 08:30|1
+20240305 08:30|20240312 08:30|2
+20240305 08:30|20240410 08:30|3";
+
+            var request = GetCustomDataRequest(start, end, out var config);
+            using var testDataCacheProvider = new TestDataCacheProvider { Data = data };
+            using var dataReader = new SubscriptionDataReader(config,
+                request,
+                TestGlobals.MapFileProvider,
+                TestGlobals.FactorFileProvider,
+                testDataCacheProvider,
+                TestGlobals.DataProvider,
+                null);
+
+            var emittedEndTimes = new List<DateTime>();
+            while (dataReader.MoveNext())
+            {
+                emittedEndTimes.Add(dataReader.Current.EndTime);
+            }
+
+            Assert.That(emittedEndTimes, Has.All.LessThanOrEqualTo(end), string.Join(", ", emittedEndTimes));
+            Assert.AreEqual(1, emittedEndTimes.Count, string.Join(", ", emittedEndTimes));
+            Assert.AreEqual(new DateTime(2024, 2, 13, 8, 30, 0), emittedEndTimes[0]);
+        }
+
+        private static BaseDataRequest GetCustomDataRequest(DateTime start, DateTime end, out SubscriptionDataConfig config)
+        {
+            var symbol = Symbol.CreateBase(typeof(PublicationScheduledCustomData), Symbols.SPY, Market.USA);
+            var exchangeHours = SecurityExchangeHours.AlwaysOpen(TimeZones.NewYork);
+            config = new SubscriptionDataConfig(typeof(PublicationScheduledCustomData),
+                symbol,
+                Resolution.Daily,
+                TimeZones.NewYork,
+                TimeZones.NewYork,
+                false,
+                false,
+                false,
+                isCustom: true);
+            return new HistoryRequest(config, exchangeHours, start, end);
+        }
+
+        private class PublicationScheduledCustomData : BaseData
+        {
+            private DateTime _endTime;
+
+            public override DateTime EndTime
+            {
+                get => _endTime;
+                set => _endTime = value;
+            }
+
+            public override SubscriptionDataSource GetSource(SubscriptionDataConfig config, DateTime date, bool isLiveMode)
+            {
+                return new SubscriptionDataSource("custom.csv", SubscriptionTransportMedium.LocalFile);
+            }
+
+            public override BaseData Reader(SubscriptionDataConfig config, string line, DateTime date, bool isLiveMode)
+            {
+                var parts = line.Split('|');
+                return new PublicationScheduledCustomData
+                {
+                    Time = DateTime.ParseExact(parts[0], "yyyyMMdd HH:mm", CultureInfo.InvariantCulture),
+                    EndTime = DateTime.ParseExact(parts[1], "yyyyMMdd HH:mm", CultureInfo.InvariantCulture),
+                    Value = decimal.Parse(parts[2], CultureInfo.InvariantCulture),
+                    Symbol = config.Symbol
+                };
+            }
         }
 
         private static BaseDataRequest GetRequest(Type dataType, DateTime start, DateTime end, Resolution resolution, out SubscriptionDataConfig config)

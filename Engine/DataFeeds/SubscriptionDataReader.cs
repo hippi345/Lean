@@ -396,6 +396,14 @@ namespace QuantConnect.Lean.Engine.DataFeeds
                         return false;
                     }
 
+                    if (_config.IsCustomData
+                        && instance.EndTime > _periodFinish
+                        && instance.EndTime - instance.Time > TimeSpan.FromDays(1))
+                    {
+                        _previous = instance;
+                        continue;
+                    }
+
                     // we've made it past all of our filters, we're within the requested start/end of the subscription,
                     // we've satisfied user and market hour filters, so this data is good to go as current
                     Current = instance;

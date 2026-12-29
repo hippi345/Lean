@@ -155,6 +155,13 @@ namespace QuantConnect.Lean.Engine.DataFeeds.Enumerators
                     {
                         return false;
                     }
+
+                    if (_security.IsCustomData()
+                        && current.EndTime > _endTime
+                        && current.EndTime - current.Time > TimeSpan.FromDays(1))
+                    {
+                        continue;
+                    }
                 }
 
                 Current = current;
